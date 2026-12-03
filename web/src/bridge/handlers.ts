@@ -1,6 +1,6 @@
 // Request handlers for the VS Code bridge. Thin wrappers over the same
-// services the page uses — all NetSuite knowledge (date shift, three-fetch
-// merge, row collapsing) stays in those services, not here.
+// services the page uses — all NetSuite knowledge (date shift, week
+// fetch, row collapsing) stays in those services, not here.
 //
 // Runs in the background service worker: window-free modules only.
 

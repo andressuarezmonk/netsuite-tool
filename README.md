@@ -94,7 +94,7 @@ src/
     save.service.ts           # POST saveAll request
     delete.service.ts         # GET deleteRecords request
     row.service.ts            # saveRow + deleteRow domain logic (builds payloads)
-    week.service.ts           # loadWeek — fetches 3 parallel windows, merges results
+    week.service.ts           # loadWeek — fetches the week's NS window and builds WeekData
     cache.service.ts          # chrome.storage cache: get, set, evict, fetch-and-cache
     chromeStorage.service.ts  # Promise wrappers for chrome.storage.local
     session.service.ts        # NS session data (userId, defaultItemId) via localStorage
@@ -231,5 +231,5 @@ Session data (`userId`, `defaultItemId`) is not kept in React state. It's writte
 The data flow for a week load is:
 1. `useHomePage.data.ts` calls `loadWeekWithCache` on init and navigation
 2. `useWeekCache` checks `chrome.storage` for a cached entry, shows it immediately if present, then fetches fresh data from the NS API via `CacheService.fetchAndCacheWeek`
-3. `week.service.ts` makes three parallel fetches (primary window, overlap, next week) to work around the NS Sun–Sat week boundary, then merges the results into a single `WeekData`
+3. `week.service.ts` makes a single fetch for the week's NS Sun–Sat window (see `AGENTS.md`, "The single week fetch") and builds a `WeekData` from it
 4. Fresh data is merged with any unsaved local edits via `merge.ts` before being written to state
