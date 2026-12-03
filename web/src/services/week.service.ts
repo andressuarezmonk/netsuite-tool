@@ -1,5 +1,4 @@
 import {
-  addDays,
   toApiDate,
   fromApiDate,
   dayIndexFromMonday,
@@ -25,60 +24,37 @@ export async function loadWeek(
   userId: string,
   defaultItemId: string,
 ): Promise<LoadWeekResult> {
-  // Three parallel fetches to cover the full Mon–Sun display window.
-  // NS server uses Sun–Sat weeks internally and only returns entries up to today.
-  // - Primary   (shift):     covers Mon–Thu of the displayed week (NS Sun–Sat starting shift days back)
-  // - Overlap   (shift - 1): covers Fri–Sat (falls in NS's next Sun–Sat window)
-  // - Next week (shift):     catches any entries for future days of the week
+  // One fetch covers the whole displayed Mon–Sun window. NS snaps the `week`
+  // param to the start of its Sun–Sat week and returns that whole window, and
+  // the API date of a displayed Monday is the Sunday before it (DATE_SHIFT).
+  // Earlier versions also fetched an "overlap" week (Monday's API date) and the
+  // next week; both returned identical or out-of-window data (verified against
+  // live responses), so they were removed.
   const weekNS = toApiDate(mondayISO, DATE_SHIFT);
-  const weekNSOvlp = toApiDate(mondayISO, DATE_SHIFT - 1);
-  const nextMondayISO = addDays(mondayISO, 7);
-  const nextWeekNS = toApiDate(nextMondayISO, DATE_SHIFT);
+  const data = await FetchService.fetchWeek(weekNS, userId);
 
-  const [data, dataOvlp, dataNext] = await Promise.all([
-    FetchService.fetchWeek(weekNS, userId),
-    FetchService.fetchWeek(weekNSOvlp, userId),
-    FetchService.fetchWeek(nextWeekNS, userId),
-  ]);
-
-  // Merge projects
   const projMap = new Map<string, Project>();
-  for (const src of [data, dataOvlp, dataNext]) {
-    for (const p of src.projectsorig ?? []) {
-      const id = p.internalid.split("|")[0];
-      if (!projMap.has(id))
-        projMap.set(id, { id, raw: p.internalid, name: p.display });
-    }
-  }
+  (data.projectsorig ?? []).forEach((p) => {
+    const id = p.internalid.split("|")[0];
+    if (!projMap.has(id))
+      projMap.set(id, { id, raw: p.internalid, name: p.display });
+  });
   const projects = [...projMap.values()];
 
-  // Merge tasks
   const tasks: Record<string, Task[]> = {};
-  for (const src of [data, dataOvlp, dataNext]) {
-    for (const [pid, arr] of Object.entries(src.projecttasksorig ?? {})) {
-      if (!tasks[pid]) tasks[pid] = [];
-      const seen = new Set(tasks[pid].map((t: Task) => t.id));
-      for (const t of arr ?? []) {
-        const id = t.internalid.split("|")[0];
-        if (!seen.has(id)) {
-          tasks[pid].push({ id, raw: t.internalid, name: t.display });
-          seen.add(id);
-        }
+  Object.entries(data.projecttasksorig ?? {}).forEach(([pid, arr]) => {
+    if (!tasks[pid]) tasks[pid] = [];
+    const seen = new Set(tasks[pid].map((t: Task) => t.id));
+    (arr ?? []).forEach((t) => {
+      const id = t.internalid.split("|")[0];
+      if (!seen.has(id)) {
+        tasks[pid].push({ id, raw: t.internalid, name: t.display });
+        seen.add(id);
       }
-    }
-  }
+    });
+  });
 
-  // Merge time entries
-  const mergedEntries: NSWeekResponse["timeentries"] = {};
-  for (const src of [data, dataOvlp, dataNext]) {
-    for (const [key, val] of Object.entries(src.timeentries ?? {})) {
-      if (mergedEntries[key]) {
-        mergedEntries[key] = [...mergedEntries[key], ...val];
-      } else {
-        mergedEntries[key] = [...val];
-      }
-    }
-  }
+  const mergedEntries: NSWeekResponse["timeentries"] = data.timeentries ?? {};
 
   // Parse rows, deduplicating by projId+taskId (keep row with most valid day entries)
   const rowMap = new Map<string, TimeRow>();
@@ -115,11 +91,9 @@ export async function loadWeek(
       }
     }
 
-    // Use the full API key as the unique row identifier. The same key can
-    // appear in multiple fetches (primary / overlap / next-week) — keep only
-    // the version with the most day entries. Rows that share the same
-    // proj+task+item but carry a different block suffix are collapsed in the
-    // secondary merge pass below.
+    // Use the full API key as the unique row identifier. Rows that share the
+    // same proj+task+item but carry a different block suffix are collapsed in
+    // the secondary merge pass below.
     const existing = rowMap.get(key);
     if (
       !existing ||
@@ -161,9 +135,8 @@ export async function loadWeek(
     (r) => Object.keys(r.days).length > 0,
   );
 
-  // Holiday calendar is company-wide, not week-scoped, so any one of the
-  // three fetches carries the full list — just keep the days that fall in
-  // the displayed Mon–Sun window.
+  // Holiday calendar is company-wide, not week-scoped, so the response carries
+  // the full list — just keep the days that fall in the displayed Mon–Sun window.
   const holidays: Partial<Record<DayKey, string>> = {};
   for (const entry of data.holidays ?? []) {
     for (const [dateKey, holidayName] of Object.entries(entry)) {

@@ -51,7 +51,7 @@ Own all I/O — HTTP calls, chrome storage, localStorage, and domain operations 
 - `apiClient.service.ts` — shared axios instance with no module-level URL; `resolveHandlerRequest(query)` resolves the endpoint per request. A response interceptor throws `SessionExpiredError` when NS answers with its login page (HTTP 200 + `text/html`, so the status code can't be trusted).
 - `bridgeSettings.service.ts` — persists the VS Code pairing settings (`bridge_settings`) and the live connection state (`bridge_status`) in `chrome.storage.local`, so the popup can show what the service worker is doing.
 - `fetch.service.ts` / `save.service.ts` / `delete.service.ts` — raw HTTP transport
-- `week.service.ts` — fetches 3 parallel NS week windows and merges them
+- `week.service.ts` — fetches the week's single NS window and builds `WeekData` from it
 - `row.service.ts` — builds save/delete payloads and calls the transport layer
 - `cache.service.ts` — chrome.storage reads/writes + fetch-and-cache strategy
 - `chromeStorage.service.ts` — Promise wrappers for `chrome.storage.local`
@@ -119,13 +119,10 @@ Development stubs for visual testing. Never imported in production code paths.
 ### The timezone shift
 The NS server runs on US/Pacific time. The extension is used from Buenos Aires (UTC-3), creating a +1 day offset. API dates are 1 day behind the real date they represent. The `DATE_SHIFT = 1` constant in `week.service.ts` handles this — do not remove it.
 
-### The three-fetch pattern
-`week.service.ts` makes three parallel fetches per week load because NS uses Sun–Sat weeks internally:
-- **Primary** (`shift`): covers Mon–Thu of the displayed week
-- **Overlap** (`shift - 1`): covers Fri–Sat which fall in NS's next Sun–Sat window
-- **Next week** (`shift`): catches entries for future days of the week
+### The single week fetch
+`week.service.ts` makes one fetch per week load, with `week = toApiDate(monday, DATE_SHIFT)` (the Sunday before the displayed Monday). NS snaps `week` to the start of its Sun–Sat window and returns that whole window, so one response covers the displayed Mon–Sun. The response also carries the full project/task catalogue and holidays.
 
-All three responses are merged before returning `WeekData`.
+Earlier versions made three fetches (primary, an "overlap" at `shift - 1`, and next week). Live responses for two weeks showed the overlap was byte-identical to the primary and the next-week call only returned entries outside the displayed week, so they were removed. **Not verified:** weeks with entries on the displayed Saturday/Sunday (API Fri/Sat). If those ever go missing, the overlap fetch is the first suspect.
 
 ### Handler URL
 The NS data handler URL is dynamic — the account ID is part of the hostname. `readConnectionFromPage()` builds it from `window.location` (and the inner iframe's script ID) and hands it to `ConnectionService`; `resolveHandlerRequest()` in `apiClient.service.ts` reads it back and extracts the `script` and `deploy` params. Nothing outside `utils/pageConnection.ts` and `index.tsx` should touch `window.location` for this.
